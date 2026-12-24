@@ -59,6 +59,11 @@ static class CSharpFiles
         var versions = db.GetCollection("unityVersions");
         versions.Insert(new BsonDocument { ["Path"] = "C:\\Unity\\2022.3.22f1\\Editor\\Unity.exe", ["Version"] = "2022.3.22f1" });
         versions.EnsureIndex("Version", "$.Version");
+
+        // string _id is ordered by the collation
+        var names = db.GetCollection("names");
+        foreach (var id in new[] { "apple", "Banana", "cherry", "Date", "date2", "Éclair", "eclair", "_under", "-dash", "10", "9" })
+            names.Insert(new BsonDocument { ["_id"] = id });
         return path;
     }
 }

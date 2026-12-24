@@ -4,7 +4,6 @@ use crate::expression::{BsonExpression, ExecutionScope};
 use crate::file_io::index_helper::IndexHelper;
 use crate::file_io::{Collection, LiteDBFile};
 use crate::utils::{CaseInsensitiveStr, CaseInsensitiveString, Collation, Order, StrExtension};
-use indexmap::IndexMap;
 
 impl LiteDBFile {
     /// # Panics
@@ -118,22 +117,45 @@ impl LiteDBFile {
 
         self.pragmas.collation = Collation::default();
         for collection in self.collections.values_mut() {
-            let index = collection.indexes.swap_remove("_id").unwrap();
-            let removing_indexes = std::mem::replace(&mut collection.indexes, {
-                let mut indexes = IndexMap::new();
-                indexes.insert("_id".to_string(), index);
-                indexes
-            });
-            for index in removing_indexes.into_values() {
-                IndexHelper::drop_index(
+            let pk_index = collection.pk_index();
+            let pk_expression = pk_index.bson_expr.clone();
+            let data_keys = IndexHelper::find_all(&self.index_arena, pk_index, Order::Ascending)
+                .into_iter()
+                .map(|key| self.index_arena[key].data.unwrap())
+                .collect::<Vec<_>>();
+
+            // _id index is also rebuilt since its order depends on the collation for string _id
+            for &data_key in &data_keys {
+                for node in std::mem::take(&mut self.data[data_key].index_nodes) {
+                    self.index_arena.free(node);
+                }
+            }
+            for (_, index) in collection.indexes.drain(..) {
+                self.index_arena.free(index.head);
+                self.index_arena.free(index.tail);
+            }
+
+            let pk_index = IndexHelper::create_index(
+                &mut self.index_arena,
+                collection,
+                "_id",
+                pk_expression,
+                true,
+            );
+            for data_key in data_keys {
+                let id = self.data[data_key].data.get("_id").clone();
+                IndexHelper::add_node(
                     &mut self.index_arena,
                     &mut self.data,
-                    collection.pk_index(),
-                    index,
-                );
+                    &self.pragmas.collation,
+                    pk_index,
+                    id,
+                    data_key,
+                )
+                .expect("_id unique in any collation is unique in ordinal");
             }
         }
 
-        false
+        true
     }
 }
