@@ -142,7 +142,7 @@ sealed class Checker
         }
     }
 
-    // Checks indexes are sorted as C# sorts.
+    // Checks every document is found through every index and indexes are sorted as C# sorts.
     public Dictionary<string, int> VerifyContents(string label, string path)
     {
         var collation = FileCollation(path);
@@ -159,6 +159,13 @@ sealed class Checker
             {
                 var expression = index["expression"].AsString;
                 var keyOf = BsonExpression.Create(expression);
+
+                foreach (var doc in docs)
+                {
+                    var key = keyOf.ExecuteScalar(doc, collation);
+                    if (!col.Find(Query.EQ(expression, key)).Any(found => found["_id"] == doc["_id"]))
+                        Fail($"{label}: {name} {doc["_id"]} not found by index {index["name"]} with key {key}");
+                }
 
                 var ordered = col.Find(Query.All(expression)).Select(d => keyOf.ExecuteScalar(d, collation)).ToList();
                 if (ordered.Count != docs.Count) Fail($"{label}: {name} index {index["name"]} has {ordered.Count} of {docs.Count} documents");

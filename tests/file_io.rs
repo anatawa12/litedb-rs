@@ -204,3 +204,28 @@ fn mixed_document_sizes() {
     let parsed = LiteDBFile::parse(&litedb.serialize()).unwrap();
     assert_eq!(parsed.get_all("docs").count(), sizes.len());
 }
+
+#[test]
+fn guid_and_binary_index_keys() {
+    let guid = bson::Value::Guid(bson::Guid::new());
+    let binary = bson::Value::Binary(bson::Binary::new(vec![1, 2, 3]));
+
+    let mut litedb = LiteDBFile::new();
+    let docs = [&guid, &binary]
+        .into_iter()
+        .map(|key| {
+            let mut doc = bson::Document::new();
+            doc.insert("K", key.clone());
+            doc
+        })
+        .collect();
+    litedb.insert("docs", docs, BsonAutoId::Guid).unwrap();
+    litedb
+        .ensure_index("docs", "K", BsonExpression::create("$.K").unwrap(), false)
+        .unwrap();
+
+    let parsed = LiteDBFile::parse(&litedb.serialize()).unwrap();
+    for key in [&guid, &binary] {
+        assert_eq!(parsed.get_by_index("docs", "K", key).count(), 1, "{key:?}");
+    }
+}

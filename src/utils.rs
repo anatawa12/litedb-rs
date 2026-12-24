@@ -170,7 +170,7 @@ impl BufferSlice {
                     .ok_or_else(ParseError::invalid_bson)?,
             ), // known to be 16 bytes
             BsonType::String => {
-                let offset = offset + 1; // using length byte
+                let offset = offset + 1; // skip length byte
                 bson::Value::String(self.read_string(offset, length as usize)?.to_owned())
             }
             BsonType::Document => bson::Value::Document(
@@ -180,7 +180,7 @@ impl BufferSlice {
                 BufferReader::single(self.slice(offset, self.len() - offset)).read_array()?,
             ),
             BsonType::Binary => {
-                let length = length + 1; // using length byte
+                let offset = offset + 1; // skip length byte
                 bson::Value::Binary(bson::Binary::new(
                     self.read_bytes(offset, length as usize).to_vec(),
                 ))

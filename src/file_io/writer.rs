@@ -145,7 +145,13 @@ fn write_collection(
         writer.write_bool(index.unique);
         writer.write_page_address(index_nodes[&index.head]);
         writer.write_page_address(index_nodes[&index.tail]);
-        writer.write_u8(index.reserved);
+        // LiteDB 5.0.17 or earlier uses this byte as the max level to start searching from
+        let max_level = IndexHelper::find_all(indexes, index, InternalOrder::Ascending)
+            .into_iter()
+            .map(|key| indexes[key].levels)
+            .max()
+            .unwrap_or(1);
+        writer.write_u8(max_level);
         writer.write_u32(free_index_pages[index.name.as_str()]);
     }
 
@@ -356,11 +362,13 @@ fn get_index_node_length(level: u8, key: &bson::Value) -> usize {
 }
 
 pub(crate) fn get_key_length(key: &bson::Value) -> usize {
-    1 + if matches!(key, bson::Value::String(..) | bson::Value::Binary(..)) {
-        1
-    } else {
-        0
-    } + key.get_serialized_value_len()
+    let value_length = match key {
+        bson::Value::String(s) => 1 + s.len(),
+        bson::Value::Binary(b) => 1 + b.bytes().len(),
+        bson::Value::Guid(_) => 16,
+        key => key.get_serialized_value_len(),
+    };
+    1 + value_length
 }
 
 struct IndexPageManager {

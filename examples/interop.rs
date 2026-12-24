@@ -50,8 +50,18 @@ fn index_key_values() -> Vec<bson::Value> {
         "\u{e4}".into(),
         "\u{E000}".into(),
         "\u{10000}".into(),
+        bson::Value::Binary(bson::Binary::new(vec![1, 2, 3])),
+        bson::Value::Binary(bson::Binary::new(vec![])),
         bson::ObjectId::from_bytes(*b"\x66\x33\xbc\x66\x8a\x6a\x1d\x23\x2a\xb0\x13\x71").into(),
         bson::ObjectId::from_bytes(*b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01").into(),
+        bson::Guid::from_bytes(
+            *b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff",
+        )
+        .into(),
+        bson::Guid::from_bytes(
+            *b"\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01",
+        )
+        .into(),
         bson::DateTime::from_ymd(2024, 1, 1).unwrap().into(),
         bson::DateTime::from_ymd(1999, 12, 31).unwrap().into(),
         true.into(),

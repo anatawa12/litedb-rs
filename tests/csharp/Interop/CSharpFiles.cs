@@ -10,7 +10,9 @@ static class CSharpFiles
     {
         BsonValue.Null, 1, 2L, 1.5, -3, 3.0, 4.25m, "", "a", "B", "b", "My-Project", "my_project", "MyProject2",
         "\u00e4", "\ue000", "\U00010000",
+        new byte[] { 1, 2, 3 }, new byte[0],
         new ObjectId("6633bc668a6a1d232ab01371"), new ObjectId("000000000000000000000001"),
+        new Guid("00000001-0000-0000-0000-0000000000ff"), new Guid("000000ff-0000-0000-0000-000000000001"),
         new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(1999, 12, 31, 0, 0, 0, DateTimeKind.Utc),
         true, false,
     };
