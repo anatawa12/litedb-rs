@@ -17,6 +17,77 @@ impl LiteDBFile {
     pub fn parse(data: &[u8]) -> ParseResult<Self> {
         parse(data)
     }
+
+    /// Applies the committed transactions in the log file (`<name>-log<ext>`) to the data file
+    /// and returns the new contents of the data file, as checkpoint in C# LiteDB does.
+    ///
+    /// C# LiteDB writes the pages changed by each transaction to the log file first,
+    /// and copies them to the data file on checkpoint, which happens when it closes the database
+    /// or when the log file grows larger than the `CHECKPOINT` pragma (1000 pages by default).
+    /// If it stops without closing the database, the changes since the last checkpoint are only in the log file.
+    /// Transactions not committed in the log are ignored, and an empty log changes nothing.
+    ///
+    /// C# LiteDB applies the log file again when it opens the database,
+    /// so a data file written by [`Self::serialize`] must never exist together with the old log file.
+    /// To keep the database consistent even if the process stops at any point, do in this order
+    /// while holding the lock of the database:
+    ///
+    /// 1. Write the result of this function to the data file.
+    ///    If the log file is left, C# LiteDB writes the same pages again, which changes nothing.
+    /// 2. Remove the log file, or make it empty.
+    /// 3. Parse the data file written in 1, make changes, and write the result of [`Self::serialize`].
+    pub fn apply_log(data: &[u8], log: &[u8]) -> ParseResult<Vec<u8>> {
+        apply_log(data, log)
+    }
+}
+
+/// Copies the pages of confirmed transactions in the log into the data file, like `CheckpointInternal` in C# LiteDB.
+fn apply_log(data: &[u8], log: &[u8]) -> ParseResult<Vec<u8>> {
+    let mut data = data[..(data.len() & !(PAGE_SIZE - 1))].to_vec();
+
+    // the log is a sequence of whole pages; C# LiteDB skips zeroed pages, which should not exist
+    let log_pages = log
+        .as_chunks::<PAGE_SIZE>()
+        .0
+        .iter()
+        .filter(|page| page.iter().any(|&b| b != 0))
+        .map(|page| PageBuffer::new(page))
+        .collect::<Vec<_>>();
+
+    // a page in the log is either in the data file or a new page appended by the log
+    let max_page_id = data.len() / PAGE_SIZE + log_pages.len();
+
+    // the last page written by a transaction on commit is marked as confirmed,
+    // so a transaction without a confirmed page was not committed
+    let confirmed = log_pages
+        .iter()
+        .filter(|page| page.is_confirmed())
+        .map(|page| page.transaction_id())
+        .collect::<std::collections::HashSet<_>>();
+
+    // a page may be in the log more than once; the later one is newer
+    for page in log_pages {
+        if !confirmed.contains(&page.transaction_id()) {
+            continue;
+        }
+
+        let page_id = page.page_id() as usize;
+        if page_id > max_page_id {
+            return Err(ParseError::invalid_page(page_id as u32));
+        }
+        // pages not written yet are left zeroed as C# LiteDB does
+        if data.len() <= page_id * PAGE_SIZE {
+            data.resize((page_id + 1) * PAGE_SIZE, 0);
+        }
+
+        let target = PageBuffer::new_mut(&mut data[page_id * PAGE_SIZE..][..PAGE_SIZE]);
+        target.write_bytes(0, page.as_bytes());
+        // C# LiteDB clears them when it copies the page to the data file
+        target.set_transaction_id(u32::MAX);
+        target.set_confirmed(false);
+    }
+
+    Ok(data)
 }
 
 #[allow(dead_code)]

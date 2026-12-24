@@ -129,7 +129,6 @@ impl PageBuffer {
     }
 
     // transaction
-    #[allow(dead_code)]
     pub fn transaction_id(&self) -> u32 {
         self.inner.read_u32(P_TRANSACTION_ID)
     }
@@ -138,7 +137,6 @@ impl PageBuffer {
         self.inner.write_u32(P_TRANSACTION_ID, transaction_id);
     }
 
-    #[allow(dead_code)]
     pub fn is_confirmed(&self) -> bool {
         self.inner.read_bool(P_IS_CONFIRMED)
     }

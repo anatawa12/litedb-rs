@@ -66,6 +66,41 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
         checker.AssertPassed();
     }
 
+    // C# leaves the log file, Rust reads it
+    [Fact]
+    public void CSharpLeavesLog()
+    {
+        var checker = new Checker();
+        const string name = "csharp-crash.db";
+        var created = CSharpFiles.Create(checker.PathOf(name), "/Ordinal");
+        var log = Checker.LogOf(created);
+        Checker.CrashWithCSharp("changes", created);
+
+        // what C# LiteDB sees: it applies the log when it opens the file
+        var expected = checker.PathOf("csharp-crash-expected.db");
+        File.Copy(created, expected);
+        File.Copy(log, Checker.LogOf(expected));
+        checker.Verify(name + " opened by C#", expected, rustCheck: false);
+
+        var applied = checker.PathOf("csharp-crash-applied.db");
+        checker.Step($"{name}: rust apply log", () => Checker.Rust("apply-log", created, log, applied));
+        if (File.Exists(applied))
+        {
+            // stopping after writing the applied data file but before removing the log must be safe
+            var appliedWithLog = checker.PathOf("csharp-crash-applied-with-log.db");
+            File.Copy(applied, appliedWithLog);
+            File.Copy(log, Checker.LogOf(appliedWithLog));
+
+            checker.Verify(name + " with log applied by rust", applied);
+            checker.Step($"{name}: compare contents", () => checker.CompareContents(name, expected, applied));
+            checker.Verify(name + " with log applied by rust and the old log", appliedWithLog, rustCheck: false);
+            checker.Step($"{name}: compare contents with the old log", () => checker.CompareContents(name + " with the old log", expected, appliedWithLog));
+        }
+
+        checker.RustModifyThenCSharp(name, created, log);
+        checker.AssertPassed();
+    }
+
     // C# leaves a zeroed page, Rust reads it
     [Fact]
     public void CSharpLeavesZeroedPage()
@@ -90,6 +125,15 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
             Assert.Equal(1, counts.GetValueOrDefault("uncommitted"));
             checker.RustCheck(name, checkpointed, counts);
         });
+
+        var applied = checker.PathOf("csharp-zeroed-applied.db");
+        checker.Step($"{name}: rust apply log", () => Checker.Rust("apply-log", created, log, applied));
+        if (File.Exists(applied))
+        {
+            checker.Step($"{name}: compare contents", () => checker.CompareContents(name, checkpointed, applied));
+            checker.Step($"{name}: rust check after applying log",
+                () => checker.RustCheck(name + " with log applied by rust", applied, checker.VerifyContents(name, applied)));
+        }
 
         checker.RustModifyThenCSharp(name, checkpointed);
         checker.AssertPassed();

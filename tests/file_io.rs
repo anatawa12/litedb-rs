@@ -247,3 +247,48 @@ fn guid_and_binary_index_keys() {
         assert_eq!(parsed.get_by_index("docs", "K", key).count(), 1, "{key:?}");
     }
 }
+
+#[test]
+fn apply_log() {
+    const PAGE_SIZE: usize = 8192;
+    const P_TRANSACTION_ID: usize = 14;
+    const P_IS_CONFIRMED: usize = 18;
+
+    let mut litedb = LiteDBFile::new();
+    let docs = (0..3).map(|i| padded_doc(i, 300)).collect();
+    litedb.insert("docs", docs, BsonAutoId::ObjectId).unwrap();
+    let before = litedb.serialize();
+
+    let docs = (3..100).map(|i| padded_doc(i, 300)).collect();
+    litedb.insert("docs", docs, BsonAutoId::ObjectId).unwrap();
+    let after = litedb.serialize();
+
+    let log_page = |page: &[u8], transaction: u32, confirmed: bool| {
+        let mut page = page.to_vec();
+        page[P_TRANSACTION_ID..][..4].copy_from_slice(&transaction.to_le_bytes());
+        page[P_IS_CONFIRMED] = confirmed as u8;
+        page
+    };
+
+    // a committed transaction with every page of `after`, then an uncommitted one that breaks the header
+    let pages = after.chunks(PAGE_SIZE).collect::<Vec<_>>();
+    let mut log = vec![];
+    for (i, page) in pages.iter().enumerate() {
+        log.extend(log_page(page, 7, i == pages.len() - 1));
+    }
+    log.extend(log_page(&[0xff; PAGE_SIZE], 8, false));
+    log.extend([0; PAGE_SIZE]); // blank pages are skipped
+
+    // applying the log again changes nothing, so it is safe to leave the log after writing the applied data file
+    let applied = LiteDBFile::apply_log(&before, &log).unwrap();
+    assert_eq!(LiteDBFile::apply_log(&applied, &log).unwrap(), applied);
+
+    let parsed = LiteDBFile::parse(&applied).unwrap();
+    assert_eq!(parsed.get_all("docs").count(), 100);
+
+    let applied = LiteDBFile::apply_log(&before, &[]).unwrap();
+    assert_eq!(
+        LiteDBFile::parse(&applied).unwrap().get_all("docs").count(),
+        3
+    );
+}

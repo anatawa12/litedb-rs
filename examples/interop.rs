@@ -9,10 +9,21 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("generate") => generate(Path::new(&args[2])),
-        Some("modify") => modify(Path::new(&args[2]), Path::new(&args[3])),
+        Some("modify") => modify(
+            Path::new(&args[2]),
+            Path::new(&args[3]),
+            args.get(4).map(Path::new),
+        ),
+        Some("apply-log") => {
+            let data = std::fs::read(&args[2]).unwrap();
+            let log = std::fs::read(&args[3]).unwrap();
+            std::fs::write(&args[4], LiteDBFile::apply_log(&data, &log).unwrap()).unwrap();
+        }
         Some("check") => check(Path::new(&args[2])),
         _ => {
-            eprintln!("usage: interop generate <dir> | modify <in> <out> | check <file>");
+            eprintln!(
+                "usage: interop generate <dir> | modify <in> <out> [log] | apply-log <in> <log> <out> | check <file>"
+            );
             std::process::exit(2);
         }
     }
@@ -189,9 +200,20 @@ fn generate(dir: &Path) {
     }
 }
 
+fn parse(input: &Path, log: Option<&Path>) -> LiteDBFile {
+    let data = std::fs::read(input).unwrap();
+    match log {
+        Some(log) => {
+            let data = LiteDBFile::apply_log(&data, &std::fs::read(log).unwrap()).unwrap();
+            LiteDBFile::parse(&data).unwrap()
+        }
+        None => LiteDBFile::parse(&data).unwrap(),
+    }
+}
+
 // Does what vrc-get does to the VCC database
-fn modify(input: &Path, output: &Path) {
-    let mut db = LiteDBFile::parse(&std::fs::read(input).unwrap()).unwrap();
+fn modify(input: &Path, output: &Path, log: Option<&Path>) {
+    let mut db = parse(input, log);
     db.drop_indexes_and_update_collation_if_collation_not_supported();
     db.ensure_index(
         "projects",

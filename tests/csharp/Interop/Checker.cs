@@ -217,6 +217,27 @@ sealed class Checker
                 Fail($"{label}: rust sees {(actual.ContainsKey(name) ? actual[name] : 0)} documents in {name}, C# sees {count}");
     }
 
+    public void CompareContents(string label, string expectedPath, string actualPath)
+    {
+        Dictionary<string, List<string>> Read(string path)
+        {
+            using var db = Open(path);
+            return db.GetCollectionNames().ToDictionary(
+                name => name,
+                name => db.GetCollection(name).FindAll().Select(d => JsonSerializer.Serialize(d)).OrderBy(s => s, StringComparer.Ordinal).ToList());
+        }
+
+        var expected = Read(expectedPath);
+        var actual = Read(actualPath);
+        foreach (var name in expected.Keys.Union(actual.Keys))
+        {
+            var e = expected.GetValueOrDefault(name) ?? new List<string>();
+            var a = actual.GetValueOrDefault(name) ?? new List<string>();
+            foreach (var missing in e.Except(a).Take(5)) Fail($"{label}: {name} is missing {missing}");
+            foreach (var extra in a.Except(e).Take(5)) Fail($"{label}: {name} has extra {extra}");
+        }
+    }
+
     public void Verify(string label, string path, bool rustCheck = true)
     {
         Step($"{label}: pages", () => VerifyPages(label, path));
@@ -262,10 +283,14 @@ sealed class Checker
     }
 
     // Changes the file with Rust as vrc-get does, then checks C# can still read and write it
-    public void RustModifyThenCSharp(string label, string input)
+    public void RustModifyThenCSharp(string label, string input, string log = null)
     {
         var modified = PathOf(Path.GetFileNameWithoutExtension(input) + "-rust.db");
-        Step($"{label}: rust modify", () => Rust("modify", input, modified));
+        Step($"{label}: rust modify", () =>
+        {
+            if (log == null) Rust("modify", input, modified);
+            else Rust("modify", input, modified, log);
+        });
         if (!File.Exists(modified)) return;
         Verify(label + " after rust changes", modified);
         Stress(label + " after rust changes", modified);
