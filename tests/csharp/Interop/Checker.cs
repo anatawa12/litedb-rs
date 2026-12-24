@@ -163,6 +163,8 @@ sealed class Checker
                 foreach (var doc in docs)
                 {
                     var key = keyOf.ExecuteScalar(doc, collation);
+                    if (!Env.IsUtc && key.IsDateTime && (key.AsDateTime == DateTime.MinValue || key.AsDateTime == DateTime.MaxValue))
+                        continue;
                     if (!col.Find(Query.EQ(expression, key)).Any(found => found["_id"] == doc["_id"]))
                         Fail($"{label}: {name} {doc["_id"]} not found by index {index["name"]} with key {key}");
                 }

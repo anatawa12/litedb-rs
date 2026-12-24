@@ -20,6 +20,14 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
     };
 
     [Fact]
+    public void RunsInUtc()
+    {
+        if (!Env.IsUtc && OperatingSystem.IsWindows())
+            Assert.Skip("not running in UTC; index lookups of DateTime.MinValue/MaxValue are skipped");
+        Assert.True(Env.IsUtc);
+    }
+
+    [Fact]
     public void RustFileNamesAreAllGenerated()
     {
         var generated = Directory.GetFiles(rustFiles.Dir).Select(Path.GetFileName).Order();

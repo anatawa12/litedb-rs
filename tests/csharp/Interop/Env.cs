@@ -1,7 +1,23 @@
+using System.Runtime.CompilerServices;
+
 namespace Interop;
 
 static class Env
 {
+    // Outside UTC, C# LiteDB cannot find DateTime.MinValue/MaxValue through an index even in files it wrote,
+    // since it converts them between local time and UTC inconsistently. Run in UTC so that does not hide our problems.
+    // .NET reads TZ for the local time zone only on Unix.
+    [ModuleInitializer]
+    internal static void UseUtc()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Environment.SetEnvironmentVariable("TZ", "UTC");
+        TimeZoneInfo.ClearCachedData();
+    }
+
+    // when false, index lookups of DateTime.MinValue/MaxValue are skipped
+    public static bool IsUtc => TimeZoneInfo.Local.BaseUtcOffset == TimeSpan.Zero && !TimeZoneInfo.Local.SupportsDaylightSavingTime;
+
     // the `interop` example binary: INTEROP_RUST_BIN, or target/debug/examples/interop of this repository
     public static string RustBin { get; } = FindRustBin();
 

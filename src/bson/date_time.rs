@@ -187,18 +187,34 @@ impl DateTime {
         }
     }
 
+    // C# LiteDB writes DateTime.MaxValue rounded up to this, which is one tick after MaxValue,
+    // and reads it back as MaxValue
+    const MAX_UNIX_MILLISECONDS: i64 = 253402300800000;
+
     pub(crate) fn from_unix_milliseconds(unix_milliseconds: i64) -> Option<DateTime> {
-        let total_ticks = unix_milliseconds.checked_mul(TICKS_PER_MILLISECOND as i64)?;
-        let total_ticks = u64::try_from(total_ticks).ok()?;
-        let total_ticks = total_ticks.checked_add(TICKS_UNIX_EPOC)?;
-        DateTime::from_ticks(total_ticks)
+        if unix_milliseconds == Self::MAX_UNIX_MILLISECONDS {
+            return Some(Self::MAX);
+        }
+        let total_ticks = unix_milliseconds
+            .checked_mul(TICKS_PER_MILLISECOND as i64)?
+            .checked_add(TICKS_UNIX_EPOC as i64)?;
+        DateTime::from_ticks(u64::try_from(total_ticks).ok()?)
     }
 
+    /// Rounds to the nearest millisecond, ties to even, as `Convert.ToInt64(TimeSpan.TotalMilliseconds)` does in C# LiteDB.
     pub fn as_unix_milliseconds(&self) -> i64 {
-        let millis = (self.ticks() / TICKS_PER_MILLISECOND) as i64;
+        let millis = self.ticks() / TICKS_PER_MILLISECOND;
+        let remainder = self.ticks() % TICKS_PER_MILLISECOND;
+        let half = TICKS_PER_MILLISECOND / 2;
+        // the unix epoch is an even millisecond, so this is also ties to even for unix milliseconds
+        let millis = if remainder > half || (remainder == half && !millis.is_multiple_of(2)) {
+            millis + 1
+        } else {
+            millis
+        };
         let unix_epoc = (TICKS_UNIX_EPOC / TICKS_PER_MILLISECOND) as i64;
 
-        millis - unix_epoc
+        millis as i64 - unix_epoc
     }
 
     pub const fn parse_rfc3339(s: &str) -> Option<DateTime> {
@@ -687,4 +703,31 @@ fn math() {
         date![2004-05-15 12:34:56].add_months(-5),
         Some(date![2003-12-15 12:34:56])
     );
+}
+
+#[test]
+fn unix_milliseconds_same_as_csharp() {
+    // values C# LiteDB writes for DateTime.MinValue, 1960-01-01 and DateTime.MaxValue
+    assert_eq!(
+        DateTime::from_unix_milliseconds(-62135596800000),
+        Some(DateTime::MIN)
+    );
+    assert_eq!(
+        DateTime::from_unix_milliseconds(-315619200000),
+        DateTime::from_ymd(1960, 1, 1)
+    );
+    assert_eq!(
+        DateTime::from_unix_milliseconds(253402300800000),
+        Some(DateTime::MAX)
+    );
+
+    assert_eq!(DateTime::MIN.as_unix_milliseconds(), -62135596800000);
+    assert_eq!(DateTime::MAX.as_unix_milliseconds(), 253402300800000);
+    let epoch = DateTime::from_ymd(1970, 1, 1).unwrap().ticks();
+    let at = |ticks: i64| DateTime::from_ticks((epoch as i64 + ticks) as u64).unwrap();
+    assert_eq!(at(4999).as_unix_milliseconds(), 0);
+    assert_eq!(at(5000).as_unix_milliseconds(), 0);
+    assert_eq!(at(15000).as_unix_milliseconds(), 2);
+    assert_eq!(at(-1).as_unix_milliseconds(), 0);
+    assert_eq!(at(-5001).as_unix_milliseconds(), -1);
 }

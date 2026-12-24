@@ -64,6 +64,10 @@ fn index_key_values() -> Vec<bson::Value> {
         .into(),
         bson::DateTime::from_ymd(2024, 1, 1).unwrap().into(),
         bson::DateTime::from_ymd(1999, 12, 31).unwrap().into(),
+        bson::DateTime::MIN.into(),
+        bson::DateTime::MAX.into(),
+        bson::DateTime::from_ymd(1601, 1, 1).unwrap().into(),
+        bson::DateTime::from_ymd(1960, 1, 1).unwrap().into(),
         true.into(),
         false.into(),
     ];
