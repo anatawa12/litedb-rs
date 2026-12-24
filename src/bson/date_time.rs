@@ -433,14 +433,9 @@ impl DateTime {
 macro_rules! simple_add {
     ($name: ident, $ty: ty, $step: expr) => {
         pub fn $name(&self, diff: $ty) -> Option<DateTime> {
-            let diff = diff as i64;
-            let tick = self.ticks() as i64;
-            let tick = tick + diff * $step as i64;
-            if tick < 0 {
-                None
-            } else {
-                DateTime::from_ticks(tick as u64)
-            }
+            let diff = (diff as i64).checked_mul($step as i64)?;
+            let tick = (self.ticks() as i64).checked_add(diff)?;
+            DateTime::from_ticks(u64::try_from(tick).ok()?)
         }
     };
 }
