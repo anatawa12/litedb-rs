@@ -663,7 +663,8 @@ impl TotalOrd for Value {
                         match *v {
                             Int32(v) => (Some(v.into()), v.is_negative()),
                             Int64(v) => (Some(v.into()), v.is_negative()),
-                            Double(v) => (v.try_into().ok(), v < 0.0),
+                            // NaN is smaller than any number as double.CompareTo does
+                            Double(v) => (v.try_into().ok(), v < 0.0 || v.is_nan()),
                             Decimal(v) => (Some(v), v.is_negative()),
                             _ => unreachable!(),
                         }
@@ -674,12 +675,12 @@ impl TotalOrd for Value {
                         ((Some(l), _), (Some(r), _)) => l.cmp(&r),
                         // Left overflows and left is positive: left is very big
                         ((None, false), (Some(_), _)) => Ordering::Greater,
-                        // Left overflows and left is negative: left is very small
+                        // Left overflows and left is negative or NaN: left is very small
                         ((None, true), (Some(_), _)) => Ordering::Less,
 
                         // Right overflows and left is positive: right is very big
                         ((Some(_), _), (None, false)) => Ordering::Less,
-                        // Right overflows and left is negative: right is very small
+                        // Right overflows and left is negative or NaN: right is very small
                         ((Some(_), _), (None, true)) => Ordering::Greater,
 
                         // Both Overflows: unreachable since overflow can only occur with Double/f64
@@ -972,5 +973,11 @@ mod tests {
         // overflowing decimal
         compare!(Int32(10), Double(f64::INFINITY));
         compare!(Double(f64::NEG_INFINITY), Int32(10));
+
+        // NaN is smaller than any number
+        compare!(Double(f64::NAN), Double(f64::NEG_INFINITY));
+        compare!(Double(f64::NAN), Int32(i32::MIN));
+        compare!(Double(-f64::NAN), Int64(i64::MIN));
+        compare!(Double(f64::NAN), Decimal(Decimal128::MIN));
     }
 }
