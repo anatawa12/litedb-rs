@@ -1,11 +1,34 @@
+use std::cmp::Ordering;
 use std::fmt::{Debug, Formatter};
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicU32;
 
 /// Represents ObjectId
-#[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub struct ObjectId {
     bytes: [u8; 12],
+}
+
+/// Same order as `ObjectId.CompareTo` in C# LiteDB, which compares the timestamp as `int` and the pid as `short`.
+impl Ord for ObjectId {
+    fn cmp(&self, other: &Self) -> Ordering {
+        fn fields(id: &ObjectId) -> (i32, u32, i16, u32) {
+            let b = &id.bytes;
+            (
+                i32::from_be_bytes(b[0..4].try_into().unwrap()),
+                u32::from_be_bytes([0, b[4], b[5], b[6]]),
+                i16::from_be_bytes([b[7], b[8]]),
+                u32::from_be_bytes([0, b[9], b[10], b[11]]),
+            )
+        }
+        fields(self).cmp(&fields(other))
+    }
+}
+
+impl PartialOrd for ObjectId {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl ObjectId {
@@ -50,4 +73,14 @@ impl Debug for ObjectId {
             .field(&hex::encode(self.bytes))
             .finish()
     }
+}
+
+#[test]
+fn order_same_as_csharp() {
+    let id = |hex: &str| ObjectId::from_bytes(hex::decode(hex).unwrap().try_into().unwrap());
+    // timestamp is a signed int
+    assert!(id("800000000000000000000000") < id("7fffffff0000000000000000"));
+    // pid is a signed short
+    assert!(id("000000000000008000000000") < id("000000000000007fff000000"));
+    assert!(id("000000000000000000000001") < id("000000000000000001000000"));
 }

@@ -33,7 +33,7 @@ fn project(id: i32, size: usize) -> bson::Document {
 // Doubles here must be exact in binary: .NET 11 changed the double to decimal conversion C# LiteDB uses to compare
 // numbers of different types, and we follow .NET 8, which VCC uses.
 fn index_key_values() -> Vec<bson::Value> {
-    let values: Vec<bson::Value> = vec![
+    let mut values: Vec<bson::Value> = vec![
         bson::Value::Null,
         1.into(),
         2i64.into(),
@@ -67,6 +67,37 @@ fn index_key_values() -> Vec<bson::Value> {
         true.into(),
         false.into(),
     ];
+    // C# LiteDB compares the timestamp and the pid of ObjectId as signed integers
+    for hex in [
+        "7fffffff0000000000000000",
+        "800000000000000000000000",
+        "ffffffff0000000000000000",
+        "6633bc661234567fff000001",
+        "6633bc661234568000000001",
+        "6633bc66123456ffff000001",
+    ] {
+        let bytes: [u8; 12] = hex::decode(hex).unwrap().try_into().unwrap();
+        values.push(bson::ObjectId::from_bytes(bytes).into());
+    }
+    // .NET compares GUIDs by little-endian fields, so the byte order and the field order differ here
+    for field_start in [0, 4, 6] {
+        for byte in [0, 1] {
+            let mut bytes = [0u8; 16];
+            bytes[field_start + byte] = 1;
+            values.push(bson::Guid::from_bytes(bytes).into());
+        }
+    }
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    for _ in 0..16 {
+        let mut bytes = [0u8; 16];
+        for chunk in bytes.chunks_mut(8) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            chunk.copy_from_slice(&seed.to_le_bytes());
+        }
+        values.push(bson::Guid::from_bytes(bytes).into());
+    }
     values
 }
 

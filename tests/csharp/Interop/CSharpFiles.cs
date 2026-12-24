@@ -15,7 +15,27 @@ static class CSharpFiles
         new Guid("00000001-0000-0000-0000-0000000000ff"), new Guid("000000ff-0000-0000-0000-000000000001"),
         new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(1999, 12, 31, 0, 0, 0, DateTimeKind.Utc),
         true, false,
-    };
+        new ObjectId("7fffffff0000000000000000"), new ObjectId("800000000000000000000000"), new ObjectId("ffffffff0000000000000000"),
+        new ObjectId("6633bc661234567fff000001"), new ObjectId("6633bc661234568000000001"), new ObjectId("6633bc66123456ffff000001"),
+    }.Concat(Guids()).ToArray();
+
+    // .NET compares GUIDs by little-endian fields, so the byte order and the field order differ here
+    static IEnumerable<BsonValue> Guids()
+    {
+        foreach (var index in new[] { 0, 1, 4, 5, 6, 7 })
+        {
+            var bytes = new byte[16];
+            bytes[index] = 1;
+            yield return new Guid(bytes);
+        }
+        var random = new Random(42);
+        for (var i = 0; i < 16; i++)
+        {
+            var bytes = new byte[16];
+            random.NextBytes(bytes);
+            yield return new Guid(bytes);
+        }
+    }
 
     public static string Create(string path, string collation)
     {
