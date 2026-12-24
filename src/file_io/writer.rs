@@ -71,13 +71,15 @@ fn remove_free_list(pages: &mut PageCollection, page_id: PageId, start_page_id: 
     // fix prev page
     if pages[page_id].prev_page_id() != u32::MAX {
         let prev_page_id = pages[page_id].prev_page_id();
-        pages[prev_page_id].set_next_page_id(page_id);
+        let next_page_id = pages[page_id].next_page_id();
+        pages[prev_page_id].set_next_page_id(next_page_id);
     }
 
     // fix next page
     if pages[page_id].next_page_id() != u32::MAX {
         let next_page_id = pages[page_id].next_page_id();
-        pages[next_page_id].set_next_page_id(page_id);
+        let prev_page_id = pages[page_id].prev_page_id();
+        pages[next_page_id].set_prev_page_id(prev_page_id);
     }
 
     // if page is first of the list set firstPage as next page
@@ -162,7 +164,7 @@ pub fn data_free_index_slot(free_bytes: usize) -> u8 {
     FREE_PAGE_SLOTS
         .iter()
         .enumerate()
-        .find(|&(_, &slot)| slot >= free_bytes)
+        .find(|&(_, &slot)| free_bytes >= slot)
         .map(|(index, _)| index as u8)
         .unwrap_or((PAGE_FREE_LIST_SLOTS - 1) as u8)
 }
@@ -230,7 +232,7 @@ impl DataPageManager {
 
         // remove from intial slot
         if initial_slot != u8::MAX {
-            remove_free_list(pages, page_id, &mut self.free_pages[new_slot as usize]);
+            remove_free_list(pages, page_id, &mut self.free_pages[initial_slot as usize]);
         }
 
         // if there is no items, delete page

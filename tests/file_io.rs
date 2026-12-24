@@ -176,3 +176,31 @@ fn new_file() {
         )
         .expect("index is do");
 }
+
+fn padded_doc(id: i32, size: usize) -> bson::Document {
+    let mut doc = bson::Document::new();
+    doc.insert("_id", id);
+    doc.insert("Pad", "x".repeat(size));
+    doc
+}
+
+#[test]
+fn small_documents_share_data_pages() {
+    let mut litedb = LiteDBFile::new();
+    let docs = (0..200).map(|i| padded_doc(i, 300)).collect();
+    litedb.insert("docs", docs, BsonAutoId::ObjectId).unwrap();
+
+    let pages = litedb.serialize().len() / 8192;
+    assert!(pages < 30, "200 small documents used {pages} pages");
+}
+
+#[test]
+fn mixed_document_sizes() {
+    let sizes = [1000, 7500, 20000, 30, 7000, 5000, 8200, 100, 16000, 3000];
+    let mut litedb = LiteDBFile::new();
+    let docs = (0..).zip(sizes).map(|(i, s)| padded_doc(i, s)).collect();
+    litedb.insert("docs", docs, BsonAutoId::ObjectId).unwrap();
+
+    let parsed = LiteDBFile::parse(&litedb.serialize()).unwrap();
+    assert_eq!(parsed.get_all("docs").count(), sizes.len());
+}

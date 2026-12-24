@@ -77,6 +77,71 @@ sealed class Checker
         return new Collation(BitConverter.ToInt32(header, 80), (CompareOptions)BitConverter.ToInt32(header, 84));
     }
 
+    static readonly int[] FreeDataSlots = { (int)(8160 * .90), (int)(8160 * .75), (int)(8160 * .60), (int)(8160 * .30) };
+
+    static int DataSlot(int freeBytes)
+    {
+        for (var i = 0; i < FreeDataSlots.Length; i++)
+            if (freeBytes >= FreeDataSlots[i]) return i;
+        return 4;
+    }
+
+    // Checks the page structure C# relies on when it writes: free page slots and free list links.
+    public void VerifyPages(string label, string path)
+    {
+        using var db = Open(path);
+        db.Checkpoint();
+        var pages = db.Execute("SELECT $ FROM $dump").ToEnumerable()
+            .Where(p => p["_origin"].AsString == "Data")
+            .ToDictionary(p => p["pageID"].AsInt32, p => p.AsDocument);
+
+        BsonDocument Page(int id) => pages.TryGetValue(id, out var page) ? page : null;
+
+        var reachable = new HashSet<int>();
+
+        void Walk(string list, int head, int expectedSlot)
+        {
+            var prev = -1;
+            for (var id = head; id != -1;)
+            {
+                var page = Page(id);
+                if (page == null) { Fail($"{label}: {list} links to missing page {id}"); return; }
+                if (!reachable.Add(id)) { Fail($"{label}: {list} has a loop or a shared page at {id}"); return; }
+                if (page["slot"].AsInt32 != expectedSlot) Fail($"{label}: page {id} in {list} has slot {page["slot"]}");
+                if (page["prevPageID"].AsInt32 != prev) Fail($"{label}: page {id} in {list} has prev {page["prevPageID"]}, expected {prev}");
+                prev = id;
+                id = page["nextPageID"].AsInt32;
+            }
+        }
+
+        foreach (var col in pages.Values.Where(p => p["pageType"].AsString == "Collection"))
+        {
+            var dataLists = col["dataPageList"].AsArray;
+            for (var slot = 0; slot < dataLists.Count; slot++)
+                Walk($"{col["collection"]} data list {slot}", dataLists[slot].AsInt32, slot);
+            foreach (var index in col["indexes"].AsArray)
+                Walk($"{col["collection"]} index {index["name"]} list", index["freeIndexPageList"].AsInt32, 0);
+        }
+
+        foreach (var page in pages.Values)
+        {
+            var id = page["pageID"].AsInt32;
+            var free = page["freeBytes"].AsInt32;
+            switch (page["pageType"].AsString)
+            {
+                case "Data":
+                    if (page["slot"].AsInt32 != DataSlot(free)) Fail($"{label}: data page {id} has slot {page["slot"]} with {free} free bytes");
+                    if (!reachable.Contains(id)) Fail($"{label}: data page {id} is not in any free list");
+                    break;
+                case "Index":
+                    var slot = free >= 1400 ? 0 : 1;
+                    if (page["slot"].AsInt32 != slot) Fail($"{label}: index page {id} has slot {page["slot"]} with {free} free bytes");
+                    if (slot == 0 && !reachable.Contains(id)) Fail($"{label}: index page {id} is not in the free list");
+                    break;
+            }
+        }
+    }
+
     // Checks indexes are sorted as C# sorts.
     public Dictionary<string, int> VerifyContents(string label, string path)
     {
@@ -118,6 +183,7 @@ sealed class Checker
 
     public void Verify(string label, string path, bool rustCheck = true)
     {
+        Step($"{label}: pages", () => VerifyPages(label, path));
         Step($"{label}: contents", () =>
         {
             var counts = VerifyContents(label, path);
@@ -125,4 +191,48 @@ sealed class Checker
         });
     }
 
+    // Inserts, updates and deletes documents of various sizes like an application would.
+    public void Stress(string label, string path)
+    {
+        using var db = Open(path);
+        var col = db.GetCollection("projects");
+        var random = new Random(12345);
+        string Pad(int max) => new string('s', random.Next(1, max));
+
+        Step($"{label}: insert", () =>
+        {
+            for (var i = 0; i < 200; i++)
+                col.Insert(new BsonDocument { ["Path"] = $"C:\\Stress\\Project {i}", ["Pad"] = Pad(9000) });
+        });
+        Step($"{label}: update", () =>
+        {
+            foreach (var doc in col.FindAll().ToList())
+            {
+                doc["Pad"] = Pad(12000);
+                col.Update(doc);
+            }
+        });
+        Step($"{label}: delete", () =>
+        {
+            foreach (var doc in col.FindAll().ToList().Where((_, i) => i % 3 == 0))
+                col.Delete(doc["_id"]);
+        });
+        Step($"{label}: insert large", () =>
+        {
+            for (var i = 0; i < 20; i++)
+                col.Insert(new BsonDocument { ["Path"] = $"C:\\Stress\\Large {i}", ["Pad"] = Pad(40000) });
+        });
+        Step($"{label}: ensure index", () => col.EnsureIndex("Path", "$.Path"));
+    }
+
+    // Changes the file with Rust as vrc-get does, then checks C# can still read and write it
+    public void RustModifyThenCSharp(string label, string input)
+    {
+        var modified = PathOf(Path.GetFileNameWithoutExtension(input) + "-rust.db");
+        Step($"{label}: rust modify", () => Rust("modify", input, modified));
+        if (!File.Exists(modified)) return;
+        Verify(label + " after rust changes", modified);
+        Stress(label + " after rust changes", modified);
+        Verify(label + " after rust and C# changes", modified);
+    }
 }

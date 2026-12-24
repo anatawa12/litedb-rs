@@ -82,6 +82,23 @@ fn generate(dir: &Path) {
     }
 
     {
+        let sizes = [
+            1000, 7500, 20000, 30, 7000, 5000, 8200, 100, 16000, 3000, 40000, 8150,
+        ];
+        let mut db = LiteDBFile::new();
+        let docs = (0..).zip(sizes).map(|(i, s)| project(i, s)).collect();
+        db.insert("projects", docs, BsonAutoId::ObjectId).unwrap();
+        db.ensure_index(
+            "projects",
+            "Path",
+            BsonExpression::create("$.Path").unwrap(),
+            false,
+        )
+        .unwrap();
+        write(&dir.join("rust-mixed-sizes.db"), &db);
+    }
+
+    {
         let mut db = LiteDBFile::new();
         let docs = index_key_values()
             .into_iter()

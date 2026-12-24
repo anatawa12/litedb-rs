@@ -15,6 +15,7 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
     public static TheoryData<string> RustFileNames => new()
     {
         "rust-size-50.db", "rust-size-300.db", "rust-size-1000.db", "rust-size-3000.db",
+        "rust-mixed-sizes.db",
         "rust-index-keys.db", "rust-id-keys.db",
     };
 
@@ -25,7 +26,7 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
         Assert.Equal(RustFileNames.Select(row => row.Data).Order(), generated);
     }
 
-    // Rust writes, C# and Rust read
+    // Rust writes, C# reads and writes, Rust reads
     [Theory]
     [MemberData(nameof(RustFileNames))]
     public void RustWrittenFile(string name)
@@ -35,10 +36,13 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
         File.Copy(Path.Combine(rustFiles.Dir, name), file);
 
         checker.Verify(name, file);
+        var stressed = checker.Copy(file, "stressed");
+        checker.Stress(name, stressed);
+        checker.Verify(name + " after C# changes", stressed);
         checker.AssertPassed();
     }
 
-    // C# writes, C# and Rust read
+    // C# writes, Rust changes as vrc-get does, C# reads and writes
     [Theory]
     [InlineData("/Ordinal")]
     [InlineData("/IgnoreCase")]
@@ -50,6 +54,7 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
 
         // ordinal is the only collation the Rust implementation can look up indexes with
         checker.Verify(name, created, rustCheck: collation == "/Ordinal");
+        checker.RustModifyThenCSharp(name, created);
         checker.AssertPassed();
     }
 
