@@ -66,4 +66,32 @@ public class InteropTests(RustFiles rustFiles) : IClassFixture<RustFiles>
         checker.AssertPassed();
     }
 
+    // C# leaves a zeroed page, Rust reads it
+    [Fact]
+    public void CSharpLeavesZeroedPage()
+    {
+        var checker = new Checker();
+        const string name = "csharp-zeroed.db";
+        var created = checker.PathOf(name);
+        var log = Checker.LogOf(created);
+        Checker.CrashWithCSharp("uncommitted", created);
+
+        var checkpointed = checker.PathOf("csharp-zeroed-checkpointed.db");
+        File.Copy(created, checkpointed);
+        File.Copy(log, Checker.LogOf(checkpointed));
+        using (var db = Checker.Open(checkpointed)) db.Checkpoint();
+        Assert.True(Checker.HasZeroedPage(checkpointed), "C# LiteDB left no zeroed page");
+
+        // the page list check of $dump cannot handle zeroed pages
+        checker.Step($"{name}: contents", () =>
+        {
+            var counts = checker.VerifyContents(name, checkpointed);
+            Assert.Equal(2, counts.GetValueOrDefault("committed"));
+            Assert.Equal(1, counts.GetValueOrDefault("uncommitted"));
+            checker.RustCheck(name, checkpointed, counts);
+        });
+
+        checker.RustModifyThenCSharp(name, checkpointed);
+        checker.AssertPassed();
+    }
 }

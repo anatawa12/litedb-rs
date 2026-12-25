@@ -34,6 +34,11 @@ pub(super) fn parse(data: &[u8]) -> ParseResult<LiteDBFile> {
     }
 
     for (index, &page) in pages.iter().enumerate() {
+        // C# LiteDB leaves a zeroed page if it stopped before committing a transaction that allocated it
+        // while another transaction allocated and committed a later page. Nothing refers to it.
+        if index != 0 && page.is_blank() {
+            continue;
+        }
         if index as u32 != page.page_id() {
             return Err(ParseError::invalid_page(index as u32));
         }

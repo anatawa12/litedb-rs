@@ -185,6 +185,24 @@ fn padded_doc(id: i32, size: usize) -> bson::Document {
 }
 
 #[test]
+fn zeroed_pages() {
+    const PAGE_SIZE: usize = 8192;
+
+    let mut litedb = LiteDBFile::new();
+    let docs = (0..3).map(|i| padded_doc(i, 300)).collect();
+    litedb.insert("docs", docs, BsonAutoId::ObjectId).unwrap();
+    let mut data = litedb.serialize();
+    data.extend([0; PAGE_SIZE * 2]);
+
+    let parsed = LiteDBFile::parse(&data).unwrap();
+    assert_eq!(parsed.get_all("docs").count(), 3);
+
+    // the header page must not be zeroed
+    data[..PAGE_SIZE].fill(0);
+    assert!(LiteDBFile::parse(&data).is_err());
+}
+
+#[test]
 fn small_documents_share_data_pages() {
     let mut litedb = LiteDBFile::new();
     let docs = (0..200).map(|i| padded_doc(i, 300)).collect();

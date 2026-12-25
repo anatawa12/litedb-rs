@@ -79,6 +79,10 @@ impl PageBuffer {
         self.set_highest_index(u8::MAX);
     }
 
+    pub fn is_blank(&self) -> bool {
+        self.as_bytes().iter().all(|&b| b == 0)
+    }
+
     // region basic page information
     pub fn page_id(&self) -> u32 {
         self.inner.read_u32(P_PAGE_ID)

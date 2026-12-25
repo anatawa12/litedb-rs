@@ -21,6 +21,12 @@ static class Env
     // the `interop` example binary: INTEROP_RUST_BIN, or target/debug/examples/interop of this repository
     public static string RustBin { get; } = FindRustBin();
 
+    // the same dotnet as this process if possible, to run the Crash project on the same runtime
+    public static string DotnetHost { get; } =
+        Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath
+        : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host ? host
+        : "dotnet";
+
     static string FindRustBin()
     {
         var exe = OperatingSystem.IsWindows() ? ".exe" : "";

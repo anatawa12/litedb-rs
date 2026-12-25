@@ -8,4 +8,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Crash\Crash.csproj" />
+  </ItemGroup>
 </Project>

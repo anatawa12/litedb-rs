@@ -54,6 +54,10 @@ sealed class Checker
         return to;
     }
 
+    // C# LiteDB opens the log file as `<name>-log<ext>` next to the data file
+    public static string LogOf(string path) =>
+        Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-log" + Path.GetExtension(path));
+
     public static LiteDatabase Open(string path) => new($"Filename={path};Connection=direct");
 
     public static string Rust(params string[] rustArgs)
@@ -67,6 +71,29 @@ sealed class Checker
         process.WaitForExit();
         if (process.ExitCode != 0) throw new Exception($"rust {string.Join(" ", rustArgs)} exited with {process.ExitCode}: {stderr.Trim()}");
         return stdout;
+    }
+
+    // Runs the Crash project, which changes the database and exits without closing it
+    public static void CrashWithCSharp(string mode, string path)
+    {
+        var info = new ProcessStartInfo(Env.DotnetHost);
+        info.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Crash.dll"));
+        info.ArgumentList.Add(mode);
+        info.ArgumentList.Add(path);
+        using var child = Process.Start(info)!;
+        child.WaitForExit();
+        if (child.ExitCode != 0) throw new Exception($"exited with {child.ExitCode}");
+        var log = LogOf(path);
+        if (!File.Exists(log) || new FileInfo(log).Length == 0) throw new Exception("no log file is left");
+    }
+
+    public static bool HasZeroedPage(string path)
+    {
+        var data = File.ReadAllBytes(path);
+        for (var offset = 8192; offset + 8192 <= data.Length; offset += 8192)
+            if (data.AsSpan(offset, 8192).IndexOfAnyExcept((byte)0) == -1)
+                return true;
+        return false;
     }
 
     static Collation FileCollation(string path)
