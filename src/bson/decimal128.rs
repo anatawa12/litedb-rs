@@ -619,12 +619,14 @@ impl TryFrom<f64> for Decimal128 {
 
 impl Display for Decimal128 {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let sign = if self.is_negative() { "-" } else { "" };
+        if self.is_negative() && self.mantissa() != 0 {
+            f.write_str("-")?;
+        }
         let mantissa = self.mantissa().to_string();
         let exponent = self.exponent();
         if exponent == 0 {
             // no decimals
-            write!(f, "{}{}", sign, mantissa)
+            f.write_str(&mantissa)
         } else if mantissa.len() > exponent as usize {
             // insert '.' to proper position
             let dot = mantissa.len() - exponent as usize;
