@@ -100,6 +100,9 @@ pub(super) fn limit_reader<'b, 'a, R: BsonReader>(
         return Err(ParseError::SizeExceeded.into());
     }
     let remaining = len - offset;
+    if remaining > reader.remaining {
+        return Err(ParseError::SizeExceeded.into());
+    }
     let remaining_on_drop = reader.remaining - remaining;
     reader.remaining = remaining;
     Ok(LimitReaderScope {

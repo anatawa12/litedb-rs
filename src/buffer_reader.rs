@@ -4,6 +4,7 @@ use crate::utils::{BufferSlice, PageAddress};
 
 pub(crate) struct BufferReader<'a> {
     slices: Box<[&'a BufferSlice]>,
+    length: usize,
     slice_index: usize,
     position_in_slice: usize,
     global_position: usize,
@@ -16,8 +17,10 @@ impl<'a> BufferReader<'a> {
     }
 
     pub fn fragmented(slices: impl Into<Box<[&'a BufferSlice]>>) -> Self {
+        let slices = slices.into();
         Self {
-            slices: slices.into(),
+            length: slices.iter().map(|s| s.len()).sum(),
+            slices,
             slice_index: 0,
             position_in_slice: 0,
             global_position: 0,
@@ -92,6 +95,10 @@ impl<'a> BufferReader<'a> {
     pub fn position(&self) -> usize {
         self.global_position
     }
+
+    pub fn remaining(&self) -> usize {
+        self.length - self.global_position
+    }
 }
 
 #[allow(dead_code)]
@@ -141,6 +148,9 @@ impl BufferReader<'_> {
     pub fn read_cstring(&mut self) -> Option<String> {
         let mut bytes = Vec::new();
         loop {
+            if self.remaining() == 0 {
+                return None;
+            }
             let byte = self.read_u8();
             if byte == 0 {
                 break;
@@ -161,6 +171,9 @@ impl bson::BsonReader for BufferReader<'_> {
     type Error = bson::ParseError;
 
     fn read_fully(&mut self, bytes: &mut [u8]) -> std::result::Result<(), Self::Error> {
+        if bytes.len() > self.remaining() {
+            return Err(bson::ParseError::SizeExceeded);
+        }
         self.read_buffer(bytes);
         Ok(())
     }

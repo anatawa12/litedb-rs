@@ -119,10 +119,7 @@ impl BufferSlice {
         u32::from_le_bytes(self.buffer[offset..][..4].try_into().unwrap())
     }
 
-    pub fn read_u64(&self, offset: usize) -> u64 {
-        u64::from_le_bytes(self.buffer[offset..][..8].try_into().unwrap())
-    }
-
+    #[cfg(test)]
     pub fn read_f64(&self, offset: usize) -> f64 {
         f64::from_le_bytes(self.buffer[offset..][..8].try_into().unwrap())
     }
@@ -131,12 +128,29 @@ impl BufferSlice {
         &self.buffer[offset..][..length]
     }
 
+    pub fn try_read_bytes(&self, offset: usize, length: usize) -> ParseResult<&[u8]> {
+        self.buffer
+            .get(offset..)
+            .and_then(|bytes| bytes.get(..length))
+            .ok_or_else(ParseError::invalid_bson)
+    }
+
+    fn try_read_array<const N: usize>(&self, offset: usize) -> ParseResult<[u8; N]> {
+        Ok(self.try_read_bytes(offset, N)?.try_into().unwrap())
+    }
+
+    pub(crate) fn try_slice(&self, offset: usize, count: usize) -> ParseResult<&Self> {
+        self.try_read_bytes(offset, count).map(Self::new)
+    }
+
     pub fn read_string(&self, offset: usize, length: usize) -> ParseResult<&str> {
-        std::str::from_utf8(self.read_bytes(offset, length)).map_err(|_| ParseError::invalid_bson())
+        std::str::from_utf8(self.try_read_bytes(offset, length)?)
+            .map_err(|_| ParseError::invalid_bson())
     }
 
     pub fn read_date_time(&self, offset: usize) -> ParseResult<bson::DateTime> {
-        bson::DateTime::from_ticks(self.read_u64(offset)).ok_or_else(ParseError::invalid_bson)
+        bson::DateTime::from_ticks(u64::from_le_bytes(self.try_read_array(offset)?))
+            .ok_or_else(ParseError::invalid_bson)
     }
 
     pub fn read_page_address(&self, offset: usize) -> PageAddress {
@@ -145,14 +159,14 @@ impl BufferSlice {
 
     pub fn read_index_key(&self, offset: usize) -> ParseResult<bson::Value> {
         // extended length: use two bytes for type and length pair
-        let type_byte = self.read_byte(offset);
+        let [type_byte] = self.try_read_array(offset)?;
         let type_ =
             BsonType::from_u8(type_byte & 0b0011_1111).ok_or_else(ParseError::invalid_bson)?;
 
         // RustChange: no out of bounds are allowed so we check for length byte before access
         let length = if matches!(type_, BsonType::Binary | BsonType::String) {
-            let length_byte = self.read_byte(offset + 1);
-            ((type_byte as u16 & 0b1100_0000) << 2) | (length_byte as u16)
+            let [length_byte] = self.try_read_array(offset + 1)?;
+            ((type_byte as usize & 0b1100_0000) << 2) | (length_byte as usize)
         } else {
             0
         };
@@ -162,36 +176,43 @@ impl BufferSlice {
         let value = match type_ {
             BsonType::MinValue => bson::Value::MinValue,
             BsonType::Null => bson::Value::Null,
-            BsonType::Int32 => bson::Value::Int32(self.read_i32(offset)),
-            BsonType::Int64 => bson::Value::Int64(self.read_i64(offset)),
-            BsonType::Double => bson::Value::Double(self.read_f64(offset)),
+            BsonType::Int32 => bson::Value::Int32(i32::from_le_bytes(self.try_read_array(offset)?)),
+            BsonType::Int64 => bson::Value::Int64(i64::from_le_bytes(self.try_read_array(offset)?)),
+            BsonType::Double => {
+                bson::Value::Double(f64::from_le_bytes(self.try_read_array(offset)?))
+            }
             BsonType::Decimal => bson::Value::Decimal(
-                bson::Decimal128::from_bytes(self.read_bytes(offset, 16).try_into().unwrap())
+                bson::Decimal128::from_bytes(self.try_read_array(offset)?)
                     .ok_or_else(ParseError::invalid_bson)?,
-            ), // known to be 16 bytes
+            ),
             BsonType::String => {
                 let offset = offset + 1; // skip length byte
-                bson::Value::String(self.read_string(offset, length as usize)?.to_owned())
+                bson::Value::String(self.read_string(offset, length)?.to_owned())
             }
             BsonType::Document => bson::Value::Document(
-                BufferReader::single(self.slice(offset, self.len() - offset)).read_document()?,
+                BufferReader::single(self.try_slice(offset, self.len().saturating_sub(offset))?)
+                    .read_document()?,
             ),
             BsonType::Array => bson::Value::Array(
-                BufferReader::single(self.slice(offset, self.len() - offset)).read_array()?,
+                BufferReader::single(self.try_slice(offset, self.len().saturating_sub(offset))?)
+                    .read_array()?,
             ),
             BsonType::Binary => {
                 let offset = offset + 1; // skip length byte
                 bson::Value::Binary(bson::Binary::new(
-                    self.read_bytes(offset, length as usize).to_vec(),
+                    self.try_read_bytes(offset, length)?.to_vec(),
                 ))
             }
-            BsonType::ObjectId => bson::Value::ObjectId(bson::ObjectId::from_bytes(
-                self.read_bytes(offset, 12).try_into().unwrap(),
-            )),
-            BsonType::Guid => bson::Value::Guid(bson::Guid::from_bytes(
-                self.read_bytes(offset, 16).try_into().unwrap(),
-            )),
-            BsonType::Boolean => bson::Value::Boolean(self.read_bool(offset)),
+            BsonType::ObjectId => {
+                bson::Value::ObjectId(bson::ObjectId::from_bytes(self.try_read_array(offset)?))
+            }
+            BsonType::Guid => {
+                bson::Value::Guid(bson::Guid::from_bytes(self.try_read_array(offset)?))
+            }
+            BsonType::Boolean => {
+                let [value] = self.try_read_array(offset)?;
+                bson::Value::Boolean(value != 0)
+            }
             BsonType::DateTime => bson::Value::DateTime(self.read_date_time(offset)?),
             BsonType::MaxValue => bson::Value::MaxValue,
         };

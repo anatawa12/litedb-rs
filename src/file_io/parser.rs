@@ -126,7 +126,8 @@ pub(super) fn parse(data: &[u8]) -> ParseResult<LiteDBFile> {
 
         for &page in pages.iter() {
             if page.page_type() == Some(PageType::Index) {
-                for (index, buffer) in page.blocks() {
+                for block in page.blocks() {
+                    let (index, buffer) = block?;
                     index_nodes.insert(
                         PageAddress::new(page.page_id(), index),
                         RawIndexNode::parse(buffer)?,
@@ -144,10 +145,11 @@ pub(super) fn parse(data: &[u8]) -> ParseResult<LiteDBFile> {
 
         for &page in pages.iter() {
             if page.page_type() == Some(PageType::Data) {
-                for (index, buffer) in page.blocks() {
+                for block in page.blocks() {
+                    let (index, buffer) = block?;
                     data_blocks.insert(
                         PageAddress::new(page.page_id(), index),
-                        RawDataBlock::parse(buffer),
+                        RawDataBlock::parse(buffer)?,
                     );
                 }
             }
@@ -251,6 +253,10 @@ pub(super) fn parse(data: &[u8]) -> ParseResult<LiteDBFile> {
                     valid = true;
                 } else {
                     // data node
+                    // C# LiteDB never uses them as keys, and we take them for the head and tail
+                    if matches!(raw.key, bson::Value::MinValue | bson::Value::MaxValue) {
+                        return Err(ParseError::invalid_bson());
+                    }
                     if let Some(data) = get_data_builder(self.data_builder, raw.data_block)? {
                         let mut index_node = IndexNode::new(raw.slot, raw.levels, raw.key);
                         index_node.data = Some(data);
@@ -281,7 +287,9 @@ pub(super) fn parse(data: &[u8]) -> ParseResult<LiteDBFile> {
                 current_addr = Some(raw.next[0]).filter(|x| !x.is_empty());
 
                 // if new current_addr is none, current node must be tail node
-                assert!(current_addr.is_some() || current == index.tail);
+                if current_addr.is_none() && current != index.tail {
+                    return Err(ParseError::bad_reference());
+                }
 
                 address_map.push(RawIndexAddress {
                     key: index_key,
@@ -416,6 +424,7 @@ pub(super) fn parse(data: &[u8]) -> ParseResult<LiteDBFile> {
 mod raw_index_node {
     use super::*;
 
+    use crate::constants::MAX_LEVEL_LENGTH;
     use offsets::index_node::*;
 
     #[derive(Debug)]
@@ -431,8 +440,15 @@ mod raw_index_node {
 
     impl RawIndexNode {
         pub fn parse(block: &BufferSlice) -> ParseResult<Self> {
+            if block.len() <= P_LEVELS {
+                return Err(ParseError::invalid_bson());
+            }
             let slot = block.read_u8(P_SLOT);
             let levels = block.read_u8(P_LEVELS);
+            // the key follows the links of each level
+            if !(1..=MAX_LEVEL_LENGTH).contains(&levels) || block.len() <= calc_key_ptr(levels) {
+                return Err(ParseError::invalid_bson());
+            }
             let data_block = block.read_page_address(P_DATA_BLOCK);
             //let next_node = block.read_page_address(P_NEXT_NODE);
 
@@ -480,16 +496,19 @@ mod raw_data_block {
     }
 
     impl<'a> RawDataBlock<'a> {
-        pub fn parse(segment: &'a BufferSlice) -> Self {
+        pub fn parse(segment: &'a BufferSlice) -> ParseResult<Self> {
+            if segment.len() < P_BUFFER {
+                return Err(ParseError::invalid_bson());
+            }
             let extend = segment.read_bool(P_EXTEND);
             let next_block = segment.read_page_address(P_NEXT_BLOCK);
             let buffer = segment.slice(P_BUFFER, segment.len() - P_BUFFER);
 
-            Self {
+            Ok(Self {
                 extend,
                 next_block,
                 buffer,
-            }
+            })
         }
 
         pub fn buffer(&self) -> &'a BufferSlice {
@@ -617,6 +636,9 @@ mod collection_page {
 
     impl RawCollectionIndex {
         fn parse(reader: &mut BufferReader) -> ParseResult<Self> {
+            if reader.remaining() < 2 {
+                return Err(ParseError::invalid_database());
+            }
             let slot = reader.read_u8();
             let index_type = reader.read_u8();
             let name = reader
@@ -625,6 +647,10 @@ mod collection_page {
             let expression = reader
                 .read_cstring()
                 .ok_or_else(ParseError::invalid_database)?;
+            // unique, head, tail, reserved and free index page list
+            if reader.remaining() < 1 + 5 + 5 + 1 + 4 {
+                return Err(ParseError::invalid_database());
+            }
             let unique = reader.read_bool();
             let head = reader.read_page_address();
             let tail = reader.read_page_address();

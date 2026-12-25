@@ -1,5 +1,6 @@
 use crate::constants::{PAGE_HEADER_SIZE, PAGE_SIZE};
 use crate::utils::BufferSlice;
+use crate::{ParseError, ParseResult};
 use std::ops::{Deref, DerefMut};
 
 // Slot for page blocks
@@ -254,16 +255,20 @@ impl PageBuffer {
             && self.inner.read_u16(Self::calc_length_addr(index)) > 0
     }
 
-    pub fn blocks(&self) -> impl Iterator<Item = (u8, &BufferSlice)> {
+    /// Fails for a block out of the page, which only a broken file has
+    pub fn blocks(&self) -> impl Iterator<Item = ParseResult<(u8, &BufferSlice)>> {
         (0..=self.highest_index())
             .filter(|&index| self.block_exists(index))
-            .map(move |index| (index, self.get_block(index)))
-    }
-
-    pub fn get_block(&self, index: u8) -> &BufferSlice {
-        let (position, length) = self.block_addr(index);
-
-        self.inner.slice(position, length)
+            .map(move |index| {
+                let position_addr = Self::calc_position_addr(index);
+                let position = self.inner.read_u16(position_addr) as usize;
+                let length = self.inner.read_u16(Self::calc_length_addr(index)) as usize;
+                if position < PAGE_HEADER_SIZE || position + length > PAGE_SIZE - self.footer_size()
+                {
+                    return Err(ParseError::invalid_page(self.page_id()));
+                }
+                Ok((index, self.inner.slice(position, length)))
+            })
     }
 
     pub fn get_block_mut(&mut self, index: u8) -> &mut BufferSlice {
