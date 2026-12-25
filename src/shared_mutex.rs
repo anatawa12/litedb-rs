@@ -166,10 +166,9 @@ mod windows {
                             lock_sender.send(Err(io::Error::last_os_error())).unwrap();
                             return;
                         }
-                        WAIT_ABANDONED => {
-                            lock_sender.send(Err(io::Error::new(io::ErrorKind::Deadlock, "The mutex is held by another thread and the thread exited with lock in kept."))).unwrap();
-                            return;
-                        }
+                        // the owner exited without releasing it, and now we own it.
+                        // C# LiteDB also ignores this and continues.
+                        WAIT_ABANDONED => {}
                         _ => {}
                     }
                 }
