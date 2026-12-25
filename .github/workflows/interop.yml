@@ -1,0 +1,49 @@
+name: CI (C# LiteDB interoperability)
+
+on:
+  pull_request:
+  push:
+    branches: ["master"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  TZ: UTC
+
+jobs:
+  interop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+        litedb:
+          - 5.0.17 # the version VCC uses
+          - 5.0.21 # the latest
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust (stable)
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          # tests run on .NET 8, which VCC uses; the SDK 10 is for dotnet test with Microsoft.Testing.Platform
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Build Rust side
+        run: cargo build --example interop
+      - name: Run interoperability test
+        working-directory: tests/csharp
+        run: dotnet test --project Interop -c Release -p:LiteDBVersion=${{ matrix.litedb }}

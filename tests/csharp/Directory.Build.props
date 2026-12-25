@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 5.0.17 is the version VCC ships -->
+    <LiteDBVersion Condition="'$(LiteDBVersion)' == ''">5.0.17</LiteDBVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LiteDB" Version="$(LiteDBVersion)" />
+  </ItemGroup>
+</Project>
