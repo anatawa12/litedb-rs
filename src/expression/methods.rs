@@ -1001,9 +1001,23 @@ mod expression_methods {
         }
     });
 
+    // C# indexes strings by UTF-16 code units. A lone surrogate becomes U+FFFD, as C# writes it
+    fn utf16(str: &str) -> Vec<u16> {
+        str.encode_utf16().collect()
+    }
+
+    fn index_of(str: &[u16], search: &[u16], start: usize) -> Option<usize> {
+        if search.is_empty() {
+            return Some(start);
+        }
+        (str[start..].windows(search.len()))
+            .position(|x| x == search)
+            .map(|x| x + start)
+    }
+
     methods!(LENGTH, |ctx, value: scalar| -> scalar {
         match value {
-            Value::String(str) => ctx.arena(Value::Int32(str.chars().count() as i32)),
+            Value::String(str) => ctx.arena(Value::Int32(str.encode_utf16().count() as i32)),
             Value::Binary(bin) => ctx.arena(Value::Int32(bin.bytes().len() as i32)),
             Value::Array(array) => ctx.arena(Value::Int32(array.len() as i32)),
             Value::Document(doc) => ctx.arena(Value::Int32(doc.len() as i32)),
@@ -1104,7 +1118,8 @@ mod expression_methods {
     methods!(INDEXOF, |ctx, value: scalar, search: scalar| -> scalar {
         match (value, search) {
             (Value::String(str), Value::String(search)) => {
-                ctx.arena(str.find(search).map(|x| x as i32).unwrap_or(-1).into())
+                let index = index_of(&utf16(str), &utf16(search), 0);
+                ctx.arena(index.map(|x| x as i32).unwrap_or(-1).into())
             }
             _ => &Value::Null,
         }
@@ -1117,18 +1132,13 @@ mod expression_methods {
      -> scalar {
         match (value, search, start_idx) {
             (Value::String(str), Value::String(search), start_idx) if start_idx.is_number() => {
+                let str = utf16(str);
                 let start_idx = start_idx.to_i32().ok_or_else(|| overflow!("INT32"))?;
                 if start_idx < 0 || start_idx as usize > str.len() {
                     return Err(Error::expr_run_error("indexof start index out of range"));
                 }
-                let start = start_idx as usize;
-                ctx.arena(
-                    str[start..]
-                        .find(search)
-                        .map(|x| x as i32 + start_idx)
-                        .unwrap_or(-1)
-                        .into(),
-                )
+                let index = index_of(&str, &utf16(search), start_idx as usize);
+                ctx.arena(index.map(|x| x as i32).unwrap_or(-1).into())
             }
             _ => &Value::Null,
         }
@@ -1140,12 +1150,12 @@ mod expression_methods {
      -> scalar {
         match (value, start_idx) {
             (Value::String(str), start_idx) if start_idx.is_number() => {
+                let str = utf16(str);
                 let start_idx = start_idx.to_i32().ok_or_else(|| overflow!("INT32"))?;
                 if start_idx < 0 || start_idx as usize > str.len() {
                     return Err(Error::expr_run_error("substring start index out of range"));
                 }
-                let start = start_idx as usize;
-                ctx.arena(str[start..].to_string().into())
+                ctx.arena(String::from_utf16_lossy(&str[start_idx as usize..]).into())
             }
             _ => &Value::Null,
         }
@@ -1160,6 +1170,7 @@ mod expression_methods {
             (Value::String(str), start_idx, length)
                 if start_idx.is_number() & length.is_number() =>
             {
+                let str = utf16(str);
                 let start_idx = start_idx.to_i32().ok_or_else(|| overflow!("INT32"))?;
                 if start_idx < 0 || start_idx as usize > str.len() {
                     return Err(Error::expr_run_error("substring start index out of range"));
@@ -1171,7 +1182,7 @@ mod expression_methods {
                     return Err(Error::expr_run_error("substring start index out of range"));
                 }
                 let length = length as usize;
-                ctx.arena(str[start_idx..][..length].to_string().into())
+                ctx.arena(String::from_utf16_lossy(&str[start_idx..][..length]).into())
             }
             _ => &Value::Null,
         }
@@ -1197,9 +1208,10 @@ mod expression_methods {
      -> scalar {
         match (value, width, padding_char) {
             (Value::String(str), width, Value::String(padding_char)) if width.is_number() => {
-                let Some(padding_char) = padding_char.chars().next() else {
+                let Some(padding_char) = padding_char.encode_utf16().next() else {
                     return Err(Error::expr_run_error("padding char is empty"));
                 };
+                let padding_char = char::from_u32(padding_char as u32).unwrap_or('\u{FFFD}');
 
                 let width = width.to_i32().ok_or_else(|| overflow!("INT32"))?;
                 if width < 0 {
@@ -1207,8 +1219,8 @@ mod expression_methods {
                 }
                 let width = width as usize;
 
-                let len = str.chars().count();
-                if len <= width {
+                let len = str.encode_utf16().count();
+                if len >= width {
                     value
                 } else {
                     let chars = std::iter::repeat_n(padding_char, width - len);
@@ -1226,9 +1238,10 @@ mod expression_methods {
      -> scalar {
         match (value, width, padding_char) {
             (Value::String(str), width, Value::String(padding_char)) if width.is_number() => {
-                let Some(padding_char) = padding_char.chars().next() else {
+                let Some(padding_char) = padding_char.encode_utf16().next() else {
                     return Err(Error::expr_run_error("padding char is empty"));
                 };
+                let padding_char = char::from_u32(padding_char as u32).unwrap_or('\u{FFFD}');
 
                 let width = width.to_i32().ok_or_else(|| overflow!("INT32"))?;
                 if width < 0 {
@@ -1236,8 +1249,8 @@ mod expression_methods {
                 }
                 let width = width as usize;
 
-                let len = str.chars().count();
-                if len <= width {
+                let len = str.encode_utf16().count();
+                if len >= width {
                     value
                 } else {
                     let chars = std::iter::repeat_n(padding_char, width - len);
@@ -1454,4 +1467,44 @@ pub(super) fn string_impl(value: &Value) -> String {
         Value::Null => String::new(),
         other => bson::to_json(other),
     }
+}
+
+#[test]
+#[cfg(feature = "expression-methods")]
+fn strings_same_as_csharp() {
+    // expected values are from C# LiteDB
+    let mut doc = bson::Document::new();
+    doc.insert("s", Value::String("a😀bé日c".into()));
+    doc.insert("e", Value::String("😀".into()));
+    let root = Value::Document(doc);
+    let scope = super::ExecutionScope::new(crate::utils::Collation::default());
+    let eval = |expr: &str| -> Option<Value> {
+        let expr = super::BsonExpression::create(expr).unwrap();
+        let result = scope.execute(&expr, &root).next().unwrap();
+        result.ok().cloned()
+    };
+    let string = |s: &str| Some(Value::String(s.into()));
+    let int = |i: i32| Some(Value::Int32(i));
+
+    assert_eq!(eval("LENGTH($.s)"), int(7));
+    assert_eq!(eval("INDEXOF($.s, 'b')"), int(3));
+    assert_eq!(eval("INDEXOF($.s, '日')"), int(5));
+    assert_eq!(eval("INDEXOF($.s, 'c', 4)"), int(6));
+    assert_eq!(eval("INDEXOF($.s, 'a', 2)"), int(-1));
+    assert_eq!(eval("SUBSTRING($.s, 3)"), string("bé日c"));
+    assert_eq!(eval("SUBSTRING($.s, 1, 2)"), string("😀"));
+    assert_eq!(eval("SUBSTRING($.s, 2)"), string("\u{FFFD}bé日c"));
+    assert_eq!(eval("SUBSTRING($.s, 1, 1)"), string("\u{FFFD}"));
+    assert_eq!(eval("SUBSTRING($.s, 7)"), string(""));
+    assert_eq!(eval("SUBSTRING($.s, 8)"), None);
+    assert_eq!(eval("LPAD($.s, 9, '*')"), string("**a😀bé日c"));
+    assert_eq!(eval("RPAD($.s, 9, '*')"), string("a😀bé日c**"));
+    assert_eq!(eval("LPAD($.e, 3, '*')"), string("*😀"));
+    assert_eq!(eval("LPAD($.s, 3, '*')"), string("a😀bé日c"));
+    assert_eq!(eval("LPAD('x', 3, $.e)"), string("\u{FFFD}\u{FFFD}x"));
+    assert_eq!(eval(r"'\ud83d\ude00'"), string("😀"));
+    assert_eq!(eval(r"'\uD83D\uDE00'"), string("😀"));
+    assert_eq!(eval(r"LENGTH('\ud83d\ude00')"), int(2));
+    assert_eq!(eval(r"'\ud83d'"), string("\u{FFFD}"));
+    assert_eq!(eval(r"'\ude00x'"), string("\u{FFFD}x"));
 }

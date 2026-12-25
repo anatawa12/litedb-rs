@@ -398,8 +398,6 @@ impl<'a> TokenizeParser<'a> {
                         'r' => str.push('\r'),
                         't' => str.push('\t'),
                         'u' => {
-                            // TODO: surrogate pair support
-
                             fn parse_char(c: Option<char>, multiplier: u16) -> u16 {
                                 match c {
                                     Some(c @ '0'..='9') => (c as u16 - b'0' as u16) * multiplier,
@@ -429,8 +427,22 @@ impl<'a> TokenizeParser<'a> {
                             if let Some(c) = self.cur_char() {
                                 self.read_char(c)
                             };
-                            let c = p1 + p2 + p3 + p4;
-                            let c = char::from_u32(c as u32).unwrap_or('\0');
+                            let unit = p1 + p2 + p3 + p4;
+                            let low = self.source[self.position..]
+                                .strip_prefix("\\u")
+                                .and_then(|x| x.get(..4))
+                                .and_then(|x| u16::from_str_radix(x, 16).ok())
+                                .filter(|_| (0xD800..0xDC00).contains(&unit))
+                                .filter(|x| (0xDC00..0xE000).contains(x));
+                            let c = if let Some(low) = low {
+                                for _ in 0..6 {
+                                    self.read_char(self.cur_char().unwrap());
+                                }
+                                char::decode_utf16([unit, low]).next().unwrap().unwrap()
+                            } else {
+                                // a lone surrogate becomes U+FFFD, as C# writes it
+                                char::from_u32(unit as u32).unwrap_or('\u{FFFD}')
+                            };
 
                             str.push(c);
                         }
