@@ -6,7 +6,6 @@ use crate::constants::MAX_INDEX_KEY_LENGTH;
 use crate::file_io::get_key_length;
 use crate::{ParseError, ParseResult};
 use bson::BsonType;
-use either::Either;
 use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::fmt::{Debug, Formatter};
@@ -431,7 +430,7 @@ impl CaseInsensitiveStr {
 
 impl Hash for CaseInsensitiveStr {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        for c in self.0.chars().flat_map(char::to_upper_invariant) {
+        for c in self.0.chars().map(char::to_upper_ordinal) {
             state.write_u32(c as u32);
         }
     }
@@ -439,8 +438,8 @@ impl Hash for CaseInsensitiveStr {
 
 impl PartialEq for CaseInsensitiveStr {
     fn eq(&self, other: &Self) -> bool {
-        let this = self.0.chars().flat_map(char::to_upper_invariant);
-        let other = other.0.chars().flat_map(char::to_upper_invariant);
+        let this = self.0.chars().map(char::to_upper_ordinal);
+        let other = other.0.chars().map(char::to_upper_ordinal);
         this.eq(other)
     }
 }
@@ -521,74 +520,44 @@ impl<T: std::borrow::Borrow<bson::Value>> Ord for OrdBsonValue<T> {
 pub(crate) trait CSharpCharUtils: Sized {
     fn internal_to_char(self) -> char;
 
-    fn to_lower_invariant(self) -> ToLowerInvariant {
+    /// The same as `char.ToLowerInvariant` in C#, which maps one character to one character
+    fn to_lower_invariant(self) -> char {
         let c = self.internal_to_char();
-        if c == '\u{0131}' {
-            ToLowerInvariant(Either::Left(true))
-        } else {
-            ToLowerInvariant(Either::Right(c.to_lowercase()))
+        single_char(c.to_lowercase()).unwrap_or(c)
+    }
+
+    /// The same as `char.ToUpperInvariant` in C#, which maps one character to one character
+    fn to_upper_invariant(self) -> char {
+        match self.internal_to_char() {
+            // C# keeps LATIN SMALL LETTER DOTLESS I as is
+            c @ '\u{0131}' => c,
+            // Rust uses the full mapping, which adds GREEK CAPITAL LETTER IOTA, for them
+            c @ ('\u{1F80}'..='\u{1F87}' | '\u{1F90}'..='\u{1F97}' | '\u{1FA0}'..='\u{1FA7}') => {
+                char::from_u32(c as u32 + 8).unwrap()
+            }
+            c @ ('\u{1FB3}' | '\u{1FC3}' | '\u{1FF3}') => char::from_u32(c as u32 + 9).unwrap(),
+            c => single_char(c.to_uppercase()).unwrap_or(c),
         }
     }
 
-    fn to_upper_invariant(self) -> ToUpperInvariant {
-        let c = self.internal_to_char();
-        if c == '\u{0130}' {
-            ToUpperInvariant(Either::Left(true))
-        } else {
-            ToUpperInvariant(Either::Right(c.to_uppercase()))
+    /// The upper case `StringComparer.OrdinalIgnoreCase` compares with
+    fn to_upper_ordinal(self) -> char {
+        match self.internal_to_char() {
+            // LATIN SMALL LETTER LONG S is not equal to S
+            c @ '\u{017F}' => c,
+            c => c.to_upper_invariant(),
         }
     }
+}
+
+fn single_char(mut chars: impl Iterator<Item = char>) -> Option<char> {
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
 }
 
 impl CSharpCharUtils for char {
     fn internal_to_char(self) -> char {
         self
-    }
-}
-
-pub(crate) struct ToLowerInvariant(Either<bool, std::char::ToLowercase>);
-
-impl Iterator for ToLowerInvariant {
-    type Item = char;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        // On Windows with InvariantCulture, the LATIN SMALL LETTER DOTLESS I (U+0131)
-        // capitalizes to itself, whereas with Rust it capitalizes to LATIN CAPITAL LETTER I (U+0049).
-        // We special case it to match the Windows invariant behavior.
-        match self.0 {
-            Either::Left(ref mut to_consume) => {
-                if *to_consume {
-                    *to_consume = false;
-                    Some('\u{0131}')
-                } else {
-                    None
-                }
-            }
-            Either::Right(ref mut iter) => iter.next(),
-        }
-    }
-}
-
-pub(crate) struct ToUpperInvariant(Either<bool, std::char::ToUppercase>);
-
-impl Iterator for ToUpperInvariant {
-    type Item = char;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        // On Windows with InvariantCulture, the LATIN SMALL LETTER DOTLESS I (U+0131)
-        // capitalizes to itself, whereas with Rust it capitalizes to LATIN CAPITAL LETTER I (U+0049).
-        // We special case it to match the Windows invariant behavior.
-        match self.0 {
-            Either::Left(ref mut to_consume) => {
-                if *to_consume {
-                    *to_consume = false;
-                    Some('\u{0130}')
-                } else {
-                    None
-                }
-            }
-            Either::Right(ref mut iter) => iter.next(),
-        }
     }
 }
 
@@ -600,16 +569,14 @@ pub(crate) trait CSharpStringUtils {
     fn to_lower_invariant(&self) -> String {
         self.internal_as_str()
             .chars()
-            .flat_map(char::to_lower_invariant)
+            .map(char::to_lower_invariant)
             .collect()
     }
+
     fn to_upper_invariant(&self) -> String {
-        // On Windows with InvariantCulture, the LATIN CAPITAL LETTER I WITH DOT ABOVE (U+0130)
-        // lower cases to itself, whereas with Rust it lower cases to LATIN SMALL LETTER I (U+0069).
-        // We special case it to match the Windows invariant behavior.
         self.internal_as_str()
             .chars()
-            .flat_map(char::to_upper_invariant)
+            .map(char::to_upper_invariant)
             .collect()
     }
 
@@ -619,6 +586,25 @@ pub(crate) trait CSharpStringUtils {
             .encode_utf16()
             .cmp(other.internal_as_str().encode_utf16())
     }
+}
+
+#[test]
+fn case_same_as_csharp() {
+    // expected values are from .NET 8
+    assert_eq!(
+        "aß\u{1F80}ı\u{FB00}𐐨".to_upper_invariant(),
+        "Aß\u{1F88}ı\u{FB00}𐐀"
+    );
+    assert_eq!(
+        "A\u{130}\u{1F88}𐐀".to_lower_invariant(),
+        "a\u{130}\u{1F80}𐐨"
+    );
+    let eq = |a: &str, b: &str| CaseInsensitiveStr::new(a) == CaseInsensitiveStr::new(b);
+    assert!(eq("é𐐨\u{1F80}", "É𐐀\u{1F88}"));
+    assert!(!eq("ß", "ss"));
+    assert!(!eq("\u{FB00}", "ff"));
+    assert!(!eq("ı", "I"));
+    assert!(!eq("ſ", "S"));
 }
 
 #[test]
